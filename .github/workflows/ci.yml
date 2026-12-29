@@ -1,6 +1,7 @@
 # A module is text, not code: what there is to check is that it is valid,
 # honest about itself, licensed, and that registry.json is current. The checks
-# use the engine's linter and parser, so CI checks out the engine beside this repo.
+# use the engine's linter and reader, so CI checks out the engine beside this repo
+# and builds it.
 name: check
 on:
   pull_request:
@@ -18,6 +19,9 @@ jobs:
         with: { repository: benthepsychologist/booklet, path: booklet }
       - uses: actions/setup-node@v4
         with: { node-version: '20' }
+      - name: Build the engine
+        working-directory: booklet
+        run: npm ci && npm run build
       - name: Every module declares a licence
         working-directory: booklet-registry
         run: node check-licenses.js

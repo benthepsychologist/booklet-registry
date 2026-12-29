@@ -27,4 +27,6 @@ Each entry's `file` is relative to it, so a module is at `modules/<name>.md`.
    checks `registry.json` is current.
 
 The tools need a checkout of `booklet` beside this repo (`../booklet`), or set
-`BOOKLET_ENGINE=/path/to/booklet`.
+`BOOKLET_ENGINE=/path/to/booklet`. `build-registry.js` reads modules with that
+checkout's engine, so build it first (`npm ci && npm run build` there), and again
+when you pull it.
