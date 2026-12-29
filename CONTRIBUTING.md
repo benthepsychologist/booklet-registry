@@ -81,9 +81,9 @@ same id (`SKILL.md` §8).
 Run them yourself before opening the PR:
 
 ```sh
+(cd ../booklet && npm ci && npm run build)   # build the engine, again after you pull it
 node check-licenses.js
 python3 ../booklet/lint-booklet.py --registry modules/*.md   # needs the engine checked out at ../booklet
-(cd ../booklet && npm ci && npm run build)   # build the engine, again after you pull it
 node build-registry.js   # then commit registry.json and index.html
 ```
 
