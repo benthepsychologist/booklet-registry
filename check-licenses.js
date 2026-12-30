@@ -15,7 +15,7 @@ const dir = path.join(__dirname, "modules");
 let bad = 0;
 for (const n of fs.readdirSync(dir).sort()) {
   if (!n.endsWith(".md") || n.toLowerCase() === "readme.md") continue;
-  const book = E.parseBooklet(fs.readFileSync(path.join(dir, n), "utf8"), { answers: false, asPage: true });
+  const book = E.parseBooklet(fs.readFileSync(path.join(dir, n), "utf8"), { answers: false });
   if (!String((book.frontMatter || {}).license || "").trim()) { console.log(`⛔ modules/${n} declares no license`); bad++; }
 }
 console.log(bad ? `${bad} module(s) without a license` : "every module declares a license");

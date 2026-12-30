@@ -38,10 +38,10 @@ const D = require(path.join(ENGINE_DIR, "compile", "design.js"));
 /* A booklet as the engine reads it, without its saved answers, and as a page shows its modules (compile/design.js).
    A file the engine refuses has no design. */
 function read(text) {
-  const book = E.parseBooklet(text, { answers: false, asPage: true });
+  const book = E.parseBooklet(text, { answers: false });
   if (!book.ok) return { book, design: null };
   D.endRows(book);
-  return { book, design: D.design(book, E.buildNav(book, text, true), () => null) };
+  return { book, design: D.design(book, E.buildNav(book, text), () => null) };
 }
 
 /* Wording may be a plain string or one value per language tag, in any subset of
