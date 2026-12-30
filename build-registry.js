@@ -18,30 +18,30 @@ const fs = require("fs");
 const path = require("path");
 
 const ROOT = __dirname;
-const FENCE = /```json\n([\s\S]*?)\n```/;
-/* Every module this registry offers is v0.12 markdown now — no fenced
-   JSON design block, so the old FENCE-based extraction cannot read it. The
-   renderer's own parser is the only correct reader of that grammar (front
-   matter, callout lines, module fences), so this script requires the same
-   harness the test suite boots the page with, rather than growing a second,
-   separate markdown reader that could silently drift from the real one. */
+
+/* A module is read by the engine's own reader, never a second one kept here. The engine is a checkout of `booklet` beside
+   this repo, built with `npm run build`; this script neither builds it nor installs anything. */
 const ENGINE_DIR = path.resolve(process.env.BOOKLET_ENGINE || path.join(__dirname, "..", "booklet"));
-if (!fs.existsSync(path.join(ENGINE_DIR, "test", "harness.js"))) {
+if (!fs.existsSync(path.join(ENGINE_DIR, "compile", "built.js"))) {
   console.error("Needs a checkout of the engine (github.com/benthepsychologist/booklet).\n" +
     "Put it next to this repo as ../booklet, or set BOOKLET_ENGINE=/path/to/it.");
   process.exit(1);
 }
-const A = require(path.join(ENGINE_DIR, "test", "harness.js"));
+const unbuilt = require(path.join(ENGINE_DIR, "compile", "built.js")).problem();
+if (unbuilt) {
+  console.error(unbuilt);
+  process.exit(1);
+}
+const E = require(path.join(ENGINE_DIR, "build", "engine.js"));
+const D = require(path.join(ENGINE_DIR, "compile", "design.js"));
 
-function frontMatter(text) {
-  const m = /^---\n([\s\S]*?)\n---/.exec(text);
-  if (!m) return {};
-  const out = {};
-  for (const line of m[1].split("\n")) {
-    const kv = /^([A-Za-z_][\w-]*):\s*"?(.*?)"?\s*$/.exec(line);
-    if (kv) out[kv[1]] = kv[2];
-  }
-  return out;
+/* A booklet as the engine reads it, without its saved answers, and as a page shows its modules (compile/design.js).
+   A file the engine refuses has no design. */
+function read(text) {
+  const book = E.parseBooklet(text, { answers: false });
+  if (!book.ok) return { book, design: null };
+  D.endRows(book);
+  return { book, design: D.design(book, E.buildNav(book, text), () => null) };
 }
 
 /* Wording may be a plain string or one value per language tag, in any subset of
@@ -54,34 +54,19 @@ function loc(v) {
   for (const k of [...LANG_ORDER, ...Object.keys(v).sort()]) if (typeof v[k] === "string" && v[k]) return v[k];
   return "";
 }
-/* A v0.12 file declares one language in its front matter — there is no
-   per-string {en, fr, es} dict to scan for tags anymore (section 9). */
+/* A file declares one language in its front matter (SPEC.md section 9). */
 function languagesOf(fm) {
   return fm.lang ? [fm.lang] : [];
 }
 
-/* A module's activities, whichever key holds them: one in `mode`, or several in
-   `activities` (never both; the renderer refuses a module carrying the two). */
-function activitiesOf(mod) {
-  if (Array.isArray(mod.activities)) return mod.activities.filter(a => a && typeof a === "object");
-  return mod.mode && typeof mod.mode === "object" ? [mod.mode] : [];
-}
-
-/* An activity holds its blocks in `blocks`, or in `pages`, each page a list of
-   blocks; never both. Read every page's blocks too, or a widget that sits on a
-   later page is invisible to the build. */
-function blocksOfActivity(a) {
-  const out = Array.isArray(a.blocks) ? [...a.blocks] : [];
-  if (Array.isArray(a.pages)) for (const p of a.pages) if (p && Array.isArray(p.blocks)) out.push(...p.blocks);
-  return out;
-}
-
-function widgetIds(blocks, into = new Set()) {
-  for (const b of blocks || []) {
-    if (b && b.type === "widget" && b.widget) into.add(b.widget);
-    if (b && b.blocks) widgetIds(b.blocks, into);
-  }
-  return into;
+/* The engines a module draws with: that of each widget block a widget line of its activities embeds, a hidden
+   activity's among them. A widget block carries its own `engine`; a module's widgets travel inside it. */
+function enginesOf(book) {
+  const engineOf = {};
+  for (const w of book.widgets) if (w.data.engine) engineOf[w.id] = w.data.engine;
+  const embedded = book.activities.flatMap(a => a.segments)
+    .filter(s => s.type === "question" && s.kind === "widget").map(s => s.embed);
+  return [...new Set(embedded.map(id => engineOf[id]).filter(Boolean))].sort();
 }
 
 function build() {
@@ -90,18 +75,12 @@ function build() {
   for (const n of fs.readdirSync(dir).sort()) {
     if (!n.endsWith(".md") || n.toLowerCase() === "readme.md") continue;
     const text = fs.readFileSync(path.join(dir, n), "utf8");
-    const fm = frontMatter(text);
-    const R = A.parseFile(text);
-    if (!R.ok || (R.template.modules || []).length !== 1) {
-      throw new Error(`${n}: not one clean v0.12 module (${JSON.stringify(R.unread)})`);
+    const { book, design } = read(text);
+    if (!design || design.modules.length !== 1) {
+      throw new Error(`${n}: not one clean module (${JSON.stringify(book.ok ? book.problems : [book.refusal])})`);
     }
-    const mod = R.template.modules[0];
-    /* Engines come straight from this file's own widget data (each widget
-       block carries its own `engine`) — v0.12 has no separate `widgets/`
-       directory to cross-reference, since a module's widgets travel inside it. */
-    const ENGINE = {};
-    for (const w of R.template.widgets || []) if (w.id && w.engine) ENGINE[w.id] = w.engine;
-
+    const fm = book.frontMatter;
+    const mod = design.modules[0];
     /* A registry is an OFFER: everything in it is something a reader can add.
        Anything not approved is not offered, for the same reason a draft is not
        published. */
@@ -111,15 +90,14 @@ function build() {
     }
     modules.push({
       id: mod.id,
-      version: mod.version,
+      version: design.version,
       file: `modules/${n}`,
       title: mod.title,
       blurb: mod.blurb,
       languages: languagesOf(fm),
       /* what it draws with, so a reader can be told their renderer cannot
          draw it without downloading it first */
-      engines: [...new Set(activitiesOf(mod).flatMap(a => [...widgetIds(blocksOfActivity(a))])
-        .map(id => ENGINE[id]).filter(Boolean))].sort(),
+      engines: enginesOf(book),
       /* Who wrote it and on what terms. A registry that carries other people's
          work has to say whose it is: a module is prose as much as it is
          config, and prose written by a named professional is not the same
@@ -136,9 +114,6 @@ function build() {
         if (!r.source && fm.source) r.source = fm.source;
         return Object.keys(r).length ? { rights: r } : {};
       })(),
-      /* pinned if any of its activities is, as the renderer's pinned panel
-         looks through every activity */
-      ...(activitiesOf(mod).some(a => a.pinned) ? { pinned: true } : {}),
     });
   }
   return {
@@ -162,7 +137,7 @@ function landing(reg) {
   const rows = reg.modules.map(m => `    <li>
       <h3>${esc(loc(m.title))} <span class="id">${esc(m.id)}</span></h3>
       <p>${esc(loc(m.blurb))}</p>
-      <p class="meta">v${esc(m.version)}${m.languages.length ? " · " + m.languages.map(esc).join(", ") : ""}${m.engines.length ? " · draws with " + m.engines.map(esc).join(", ") : ""}${m.pinned ? " · pinned panel" : ""}
+      <p class="meta">v${esc(m.version)}${m.languages.length ? " · " + m.languages.map(esc).join(", ") : ""}${m.engines.length ? " · draws with " + m.engines.map(esc).join(", ") : ""}
         · <a href="${esc(m.file)}">${esc(m.file)}</a></p>
       ${(() => {
         const r = m.rights;
